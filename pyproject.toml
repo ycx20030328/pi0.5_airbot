@@ -11,6 +11,7 @@ dependencies = [
     "einops>=0.8.0",
     "equinox>=0.11.8",
     "flatbuffers>=24.3.25",
+    "mlflow>=2.22.0",
     "flax==0.10.2",
     "fsspec[gcs]>=2024.6.0",
     "gym-aloha>=0.1.1",
@@ -37,11 +38,17 @@ dependencies = [
     "transformers==4.53.2",
     "rich>=14.0.0",
     "polars>=1.30.0",
+    "mcap>=1.2.2",
 ]
 
 
 [project.urls]
 Repository = "https://github.com/Physical-Intelligence/openpi"
+
+[project.optional-dependencies]
+data-circle = [
+    "mlflow>=2.22.0",
+]
 
 [dependency-groups]
 dev = [
@@ -65,7 +72,6 @@ override-dependencies = ["ml-dtypes==0.4.1", "tensorstore==0.1.74"]
 [tool.uv.sources]
 openpi-client = { workspace = true }
 lerobot = { git = "https://github.com/huggingface/lerobot", rev = "0cf864870cf29f4738d3ade893e6fd13fbd7cdb5" }
-dlimp = { git = "https://github.com/kvablack/dlimp", rev = "ad72ce3a9b414db2185bc0b38461d4101a65477a" }
 
 [tool.uv.workspace]
 members = ["packages/*"]
@@ -73,7 +79,7 @@ members = ["packages/*"]
 [tool.ruff]
 line-length = 120
 target-version = "py311"
-extend-exclude = ["docker", "third_party", "src/openpi/models_pytorch/transformers_replace/*"]
+extend-exclude = ["docker", "third_party", "src/openpi/airbot_type"]
 
 [tool.ruff.lint]
 # https://docs.astral.sh/ruff/rules/

@@ -1,0 +1,23 @@
+stages:
+  - build
+build_docker:
+    tags:
+        - linux/amd64
+    stage: build
+    image: registry.qiuzhi.tech/mirror/library/docker:27.0.3
+    variables:
+        DOCKER_HOST: tcp://dockerhost:2375
+        DOCKER_TLS_CERTDIR: ""
+        DOCKER_BUILDKIT: '1'
+        NPROC: 48
+    services:
+        - name: registry.qiuzhi.tech/mirror/library/docker:27.0.3-dind-rootless
+          alias: dockerhost
+          entrypoint: ["dockerd-entrypoint.sh", "--tls=false"]
+    before_script:
+        - docker info
+        - docker login -u asher -p Asher123  registry.qiuzhi.tech
+    script:
+        - SANITIZED_BRANCH=$(echo "${CI_COMMIT_BRANCH}" | sed 's|/|-|g')
+        - docker build . -t registry.qiuzhi.tech/devops/openpi:${SANITIZED_BRANCH}
+        - docker push registry.qiuzhi.tech/devops/openpi:${SANITIZED_BRANCH}
