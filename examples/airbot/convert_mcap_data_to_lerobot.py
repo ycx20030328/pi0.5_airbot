@@ -23,6 +23,7 @@ from lerobot.common.datasets.lerobot_dataset import LeRobotDataset
 from mcap.reader import make_reader
 import numpy as np
 import tyro
+import pdb
 
 from openpi.airbot_type.FloatArray import FloatArray
 
@@ -33,7 +34,7 @@ class McapConverter:
     """
 
     def __init__(self, data_dir: str):
-        # 1. Validate data_dir
+        # Validate data_dir
         if not Path(data_dir).is_dir():
             raise ValueError(f"data_dir '{data_dir}' is not a valid directory")
         self.data_dir = data_dir
@@ -43,8 +44,8 @@ class McapConverter:
         if not config_path.is_file():
             raise ValueError(f"Config file 'config.py' not found in '{data_dir}'.")
 
-        # 3. Load the config file and initialize task parameters
         config = get_task_config(config_path)
+
         self.task_name = config.task_name
         self.robot_type = config.robot_type
         self.folders = config.folders
@@ -53,7 +54,7 @@ class McapConverter:
         self.camera_topics: dict[str:str] = config.camera_topics
         self.fps = config.fps
 
-        # 4. Scan each folder, verify existence, and count .mcap files
+        # 5. Scan each folder, verify existence, and count .mcap files
         self.folder_file_counts = {}
         for folder in self.folders:
             folder_path = Path(self.data_dir) / folder
@@ -68,14 +69,14 @@ class McapConverter:
 
         print(f"Found {sum(self.folder_file_counts.values())} MCAP files across {len(self.folders)} folders.")
 
-        # 5 Read first mcap file for many infos
+        # read first mcap file for many infos
         self.schemas = {}
         self.schemas["airbot_fbs.FloatArray"] = FloatArray.GetRootAsFloatArray
         self.state_length = 0
         self.action_length = 0
         self.camera_image_shape = {}
-
-        # 6. Find the first mcap file to read schema and camera information
+        
+        # Find the first mcap file to read schema and camera information
         mcap_file_path = None
         for folder in self.folders:
             folder_path = Path(self.data_dir) / folder
@@ -86,12 +87,12 @@ class McapConverter:
                         break
                 if mcap_file_path:
                     break
-
+        
         if mcap_file_path is None:
             raise ValueError("No MCAP files found in any of the configured folders.")
-
+        
         print(f"Using {mcap_file_path} to read schema and camera information.")
-
+        
         with mcap_file_path.open("rb") as f:
             reader = make_reader(f)
 
@@ -101,16 +102,16 @@ class McapConverter:
                 media_type = attach.media_type
                 if media_type == "video/mp4" and attach.name in self.camera_topics.values():
                     cam_attachment_path[attach.name] = self._save_temporary_video(attach.data)
-
+          
             for camera_name, topic in self.camera_topics.items():
                 if topic in cam_attachment_path:
                     frame = self._get_frame_image(cam_attachment_path[topic], 0)
                     self.camera_image_shape[camera_name] = frame.shape
                 else:
                     raise ValueError(f"Camera attachment for {camera_name} not found in {mcap_file_path}.")
-
+            
             print(f"Camera image shapes: {self.camera_image_shape}")
-
+            
             is_read_topics = {topic: False for topic in self.state_topics + self.action_topics}
             for schema_obj, channel_obj, message_obj in reader.iter_messages(
                 topics=self.state_topics + self.action_topics
@@ -124,7 +125,7 @@ class McapConverter:
                     self.state_length += len(self.schemas[schema_obj.name](message_obj.data).ValuesAsNumpy())
                 elif channel_obj.topic in self.action_topics:
                     self.action_length += len(self.schemas[schema_obj.name](message_obj.data).ValuesAsNumpy())
-
+        
         print(f"State length: {self.state_length}, Action length: {self.action_length}")
 
     def create_dataset(self) -> LeRobotDataset:
@@ -189,26 +190,38 @@ class McapConverter:
             tmp_file.flush()
         return tmp_file.name
 
-    @staticmethod
-    def _get_frame_image(path: str, frame_index: int) -> np.ndarray:
+    def _get_frame_image(self, path: str, frame_index: int) -> np.array:
         """
         Get a specific frame image from a video file.
         This method is used to extract images from camera attachments in the MCAP files.
         """
         cap = cv2.VideoCapture(path)
-        frame = None
-        for i in range(frame_index + 1):
-            ret, new_frame = cap.read()
-            if not ret:
-                if i <= frame_index:
-                    print(
-                        f"Warning: Requested frame_index {frame_index} not found in video {path} until {i}. Using last frame instead."
-                    )
-                break
-            frame = new_frame
+        
+        # Get total frame count
+        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        
+        # If requested frame index is beyond video length, use the last frame
+        if frame_index >= total_frames:
+            original_frame_index = frame_index
+            frame_index = total_frames - 1
+            print(f"Warning: Requested frame {original_frame_index} beyond video length ({total_frames}), using last frame ({frame_index})")
+        
+        cap.set(cv2.CAP_PROP_POS_FRAMES, frame_index)
+        ret, frame = cap.read()
         cap.release()
-        if frame is None:
-            raise ValueError(f"Failed to read frame {frame_index} from video {path}.")
+        
+        if not ret:
+            # If still can't read, try the first frame
+            cap = cv2.VideoCapture(path)
+            cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+            ret, frame = cap.read()
+            cap.release()
+            
+            if not ret:
+                raise ValueError(f"Could not read any frame from video {path}")
+            else:
+                print(f"Warning: Could not read frame {frame_index}, using frame 0 instead")
+        
         return frame
 
     def load_to_dataset(self, dataset: LeRobotDataset):
@@ -246,12 +259,14 @@ class McapConverter:
                             media_type = attach.media_type
                             if media_type == "video/mp4" and attach.name in self.camera_topics.values():
                                 cam_attachment_path[attach.name] = self._save_temporary_video(attach.data)
-                        # print(f"Camera attachments saved: {cam_attachment_path}")
+                        print(f"Camera attachments saved: {cam_attachment_path}")
                         if not cam_attachment_path or len(cam_attachment_path) != len(self.camera_topics):
                             print(
                                 f"Warning: Not all camera attachments were found in {mcap_file_path}. Expected {len(self.camera_topics)}, found {len(cam_attachment_path)}."
                             )
                             continue
+
+              
                         for schema_obj, channel_obj, message_obj in reader.iter_messages(
                             topics=self.state_topics + self.action_topics
                         ):
@@ -270,11 +285,11 @@ class McapConverter:
                         # save last frame
                         self._save_frame(dataset, state_msg, action_msg, cam_attachment_path, cnt)
                         dataset.save_episode()
-
+                        
                         # Clean up temporary video files
                         for temp_path in cam_attachment_path.values():
                             try:
-                                Path(temp_path).unlink(missing_ok=True)
+                                os.unlink(temp_path)
                             except Exception as e:
                                 print(f"Warning: Could not delete temporary file {temp_path}: {e}")
 
@@ -294,7 +309,7 @@ class McapConverter:
             if topic not in action_msg:
                 print(f"Warning: Action topic {topic} not found in messages. Skipping frame {cnt}.")
                 return
-
+        
         state_vec = np.array([])
         action_vec = np.array([])
         for topic in self.state_topics:
@@ -302,8 +317,11 @@ class McapConverter:
         for topic in self.action_topics:
             action_vec = np.concatenate((action_vec, action_msg[topic]))
         frame = {}
+
         for camera_name, topic in self.camera_topics.items():
             if topic in cam_attachment_path:
+                #cytham:这里会报错，cnt对应的帧找不到（超过长度），用最后一帧替代
+                #pdb.set_trace()
                 frame[camera_name] = self._get_frame_image(cam_attachment_path[topic], cnt)
             else:
                 print(f"Warning: Camera attachment for {camera_name} not found.")
@@ -317,7 +335,7 @@ def main(data_dir: str):
     mcap_converter = McapConverter(data_dir)
 
     # Clean up any existing dataset in the output directory
-    output_path = HF_LEROBOT_HOME / mcap_converter.task_name
+    output_path = HF_LEROBOT_HOME / f"{mcap_converter.task_name}"
     print(f"Output path: {output_path}")
     if output_path.exists():
         shutil.rmtree(output_path)

@@ -17,6 +17,9 @@ from openpi.training.config import TrainConfig
 import openpi.training.weight_loaders as weight_loaders
 import openpi.transforms as _transforms
 
+import openpi.models.pi0_config as pi0_config
+import pdb
+
 
 @dataclasses.dataclass(frozen=True)
 class AirbotTaskConfig:
@@ -55,6 +58,9 @@ class LeRobotAirbotDataConfig(DataConfigFactory):
         metadata={"description": "The task configuration containing all the necessary parameters for the Airbot task."},
     )
 
+    #cytham:添加default_prompt参数
+    default_prompt: str | None = None
+
     @override
     def create(self, assets_dirs: Path, model_config: _model.BaseModelConfig) -> DataConfig:
         # The repack transform is *only* applied to the data coming from the dataset,
@@ -71,7 +77,9 @@ class LeRobotAirbotDataConfig(DataConfigFactory):
 
         repack_transform_dict["observation/state"] = "state"
         repack_transform_dict["actions"] = "actions"
-        repack_transform_dict["prompt"] = "prompt"
+        #cytham:add default_prompts if juedgement
+        if self.default_prompt is None:
+            repack_transform_dict["prompt"] = "prompt"
         repack_transform = _transforms.Group(inputs=[_transforms.RepackTransform(repack_transform_dict)])
 
         # The data transforms are applied to the data coming from the dataset *and* during inference.
@@ -99,11 +107,17 @@ class LeRobotAirbotDataConfig(DataConfigFactory):
 
         # Model transforms include things like tokenizing the prompt and action targets
         # You do not need to change anything here for your own dataset.
-        model_transforms = ModelTransformFactory()(model_config)
+
+        #cytham:add default_prompt if judgement
+        if self.default_prompt is None:
+            model_transforms = ModelTransformFactory()(model_config)
+        else:
+            model_transforms = ModelTransformFactory(default_prompt=self.default_prompt)(model_config)
+ 
 
         # We return all data transforms for training and inference. No need to change anything here.
         return dataclasses.replace(
-            self.create_base_config(assets_dirs),
+            self.create_base_config(assets_dirs, model_config),#update
             repack_transforms=repack_transform,
             data_transforms=data_transforms,
             model_transforms=model_transforms,
@@ -153,15 +167,27 @@ def get_task_config(config_path: str) -> AirbotTaskConfig:
 
 def get_config(task_config) -> TrainConfig:
     model: _model.BaseModelConfig
+    
+
     if task_config.base_model == "pi0":
+        checkpoint_path = "gs://openpi-assets/checkpoints/pi0_base/params"
         if task_config.using_lora:
-            model = pi0.Pi0Config(paligemma_variant="gemma_2b_lora", action_expert_variant="gemma_300m_lora")
+            model = pi0_config.Pi0Config(paligemma_variant="gemma_2b_lora", action_expert_variant="gemma_300m_lora")
         else:
-            model = pi0.Pi0Config()
+            model = pi0_config.Pi0Config()
     elif task_config.base_model == "pi0-FAST":
         raise ValueError("pi0-FAST has not been implemented yet. Please use pi0 instead.")
+    elif task_config.base_model == "pi05":
+        #cytham: add pi05 supported
+        checkpoint_path = "gs://openpi-assets/checkpoints/pi05_base/params"
+        if task_config.using_lora:
+            model =  pi0_config.Pi0Config(pi05=True, paligemma_variant="gemma_2b_lora", action_expert_variant="gemma_300m_lora")
+        else:
+            model =  pi0_config.Pi0Config(pi05=True)
     else:
-        raise ValueError(f"Unknown BASE_MODEL: {task_config.base_model}. Please use 'pi0' or 'pi0-FAST'.")
+        raise ValueError(f"Unknown BASE_MODEL: {task_config.base_model}. Please use 'pi0','pi0-FAST' or 'pi05'.")
+
+
 
     return TrainConfig(
         name=f"{task_config.robot_type}_{task_config.task_name}",
@@ -171,14 +197,18 @@ def get_config(task_config) -> TrainConfig:
         data=LeRobotAirbotDataConfig(
             repo_id=task_config.task_name,
             base_config=DataConfig(
-                prompt_from_task=True,
+            #cytham:comment the next line(as current test dataset is "anonymous task")
+            prompt_from_task=True if not hasattr(task_config, "default_prompt") else False,
             ),
             task_config=task_config,
+            # cytham:provide default prompt
+            default_prompt=task_config.default_prompt if hasattr(task_config, "default_prompt") else None,
         ),
         # Here you define which pre-trained checkpoint you want to load to initialize the model.
         # This should match the model config you chose above -- i.e. in this case we use the pi0 base model.
         # TODO: hardcode to pi0 now
-        weight_loader=weight_loaders.CheckpointWeightLoader("s3://openpi-assets/checkpoints/pi0_base/params"),  # TODO
+        # cytham: add pi05 supported
+        weight_loader=weight_loaders.CheckpointWeightLoader(checkpoint_path),  # TODO
         # Below you can define other hyperparameters like the learning rate, number of training steps, etc.
         # Check the base TrainConfig class for a full list of available hyperparameters.
         batch_size=task_config.batch_size,
@@ -190,7 +220,7 @@ def get_config(task_config) -> TrainConfig:
         resume=task_config.resume,
         # wandb_enabled=task_config.log_method == "wandb",
         fsdp_devices=task_config.fsdp_devices,
-        freeze_filter=pi0.Pi0Config(
+        freeze_filter=pi0_config.Pi0Config(pi05=True,
             paligemma_variant="gemma_2b_lora", action_expert_variant="gemma_300m_lora"
         ).get_freeze_filter()
         if task_config.using_lora

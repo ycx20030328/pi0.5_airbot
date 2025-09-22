@@ -2,8 +2,12 @@ import dataclasses
 import functools
 import logging
 import os
+import pdb
 import platform
 from typing import Any
+
+import os
+#os.environ['CUDA_VISIBLE_DEVICES'] = '1'
 
 from airbot_data_config import get_config
 from airbot_data_config import get_task_config
@@ -37,6 +41,8 @@ import openpi.training.optimizer as _optimizer
 import openpi.training.sharding as sharding
 import openpi.training.utils as training_utils
 import openpi.training.weight_loaders as _weight_loaders
+
+
 
 
 def init_logging():
@@ -74,14 +80,16 @@ def init_wandb(config: _config.TrainConfig, *, resuming: bool, log_code: bool = 
             id=run_id, 
             resume="must", 
             project=config.project_name,
-            settings=wandb.Settings(init_timeout=120)
+            settings=wandb.Settings(init_timeout=120),
+            mode="offline"
         )
     else:
         wandb.init(
             name=config.exp_name,
             config=dataclasses.asdict(config),
             project=config.project_name,
-            settings=wandb.Settings(init_timeout=120)
+            settings=wandb.Settings(init_timeout=120),
+            mode = "offline"
         )
         (ckpt_dir / "wandb_id.txt").write_text(wandb.run.id)
 
@@ -296,12 +304,13 @@ def main(config_path: str):
     data_loader = _data_loader.create_data_loader(
         config,
         sharding=data_sharding,
-        num_workers=config.num_workers,
+        #num_workers=config.num_workers,#deprecated
         shuffle=True,
     )
     data_iter = iter(data_loader)
     batch = next(data_iter)
     logging.info(f"Initialized data loader:\n{training_utils.array_tree_to_info(batch)}")
+
 
     train_state, train_state_sharding = init_train_state(config, init_rng, mesh, resume=resuming)
     jax.block_until_ready(train_state)

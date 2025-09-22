@@ -3,10 +3,14 @@ from airbot_data_config import get_task_config
 import numpy as np
 import tqdm
 import tyro
-
+import openpi.models.model as _model
 import openpi.shared.normalize as normalize
+import openpi.training.config as _config
 import openpi.training.data_loader as _data_loader
 import openpi.transforms as transforms
+import pdb
+
+from dataclasses import dataclass, replace
 
 
 # import openpi.training.config as _config
@@ -14,14 +18,17 @@ class RemoveStrings(transforms.DataTransformFn):
     def __call__(self, x: dict) -> dict:
         return {k: v for k, v in x.items() if not np.issubdtype(np.asarray(v).dtype, np.str_)}
 
-
-def main(config_path: str, max_frames: int | None = None):
-    # config = _config.get_config(config_name)
-    task_config = get_task_config(config_path)
-    config = get_config(task_config)
-    # data_config, dataset = create_dataset(config)
-    data_config = config.data.create(config.assets_dirs, config.model)
-    dataset = _data_loader.create_dataset(data_config, config.model)
+def create_torch_dataloader(
+    data_config: _config.DataConfig,
+    action_horizon: int,
+    batch_size: int,
+    model_config: _model.BaseModelConfig,
+    num_workers: int,
+    max_frames: int | None = None,
+) -> tuple[_data_loader.Dataset, int, int]:
+    if data_config.repo_id is None:
+        raise ValueError("Data config must have a repo_id")
+    dataset = _data_loader.create_torch_dataset(data_config, action_horizon, model_config)
     dataset = _data_loader.TransformedDataset(
         dataset,
         [
@@ -31,26 +38,75 @@ def main(config_path: str, max_frames: int | None = None):
             RemoveStrings(),
         ],
     )
-
-    num_frames = len(dataset)
-    shuffle = False
-
-    if max_frames is not None and max_frames < num_frames:
-        num_frames = max_frames
+    num_frames =  len(dataset)
+    if max_frames is not None and max_frames < len(dataset):
+        num_batches = max_frames // batch_size
         shuffle = True
-
+    else:
+        num_batches = len(dataset) // batch_size
+        shuffle = False
     data_loader = _data_loader.TorchDataLoader(
         dataset,
-        local_batch_size=1,
-        num_workers=8,
+        local_batch_size=batch_size,
+        num_workers=num_workers,
         shuffle=shuffle,
-        num_batches=num_frames,
+        num_batches=num_batches,
     )
+
+
+    return data_loader, num_batches, num_frames
+
+
+def create_rlds_dataloader(
+    data_config: _config.DataConfig,
+    action_horizon: int,
+    batch_size: int,
+    max_frames: int | None = None,
+) -> tuple[_data_loader.Dataset, int]:
+    dataset = _data_loader.create_rlds_dataset(data_config, action_horizon, batch_size, shuffle=False)
+    dataset = _data_loader.IterableTransformedDataset(
+        dataset,
+        [
+            *data_config.repack_transforms.inputs,
+            *data_config.data_transforms.inputs,
+            # Remove strings since they are not supported by JAX and are not needed to compute norm stats.
+            RemoveStrings(),
+        ],
+        is_batched=True,
+    )
+    if max_frames is not None and max_frames < len(dataset):
+        num_batches = max_frames // batch_size
+    else:
+        # NOTE: this length is currently hard-coded for DROID.
+        num_batches = len(dataset) // batch_size
+    data_loader = _data_loader.RLDSDataLoader(
+        dataset,
+        num_batches=num_batches,
+    )
+    return data_loader, num_batches
+
+
+def main(config_path: str, max_frames: int | None = None):
+    # config = _config.get_config(config_name)
+    task_config = get_task_config(config_path)
+    config = get_config(task_config)
+    data_config = config.data.create(config.assets_dirs, config.model)
+
+
+    if data_config.rlds_data_dir is not None:
+        data_loader, num_batches = create_rlds_dataloader(
+            data_config, config.model.action_horizon, config.batch_size, max_frames
+        )
+    else:
+        data_loader, num_batches, num_frames = create_torch_dataloader(
+            data_config, config.model.action_horizon, config.batch_size, config.model, config.num_workers, max_frames
+        )
+
 
     keys = ["state", "actions"]
     stats = {key: normalize.RunningStats() for key in keys}
 
-    for batch in tqdm.tqdm(data_loader, total=num_frames, desc="Computing stats"):
+    for batch in tqdm.tqdm(data_loader, total=num_batches, desc="Computing stats"):
         for key in keys:
             values = np.asarray(batch[key][0])
             stats[key].update(values.reshape(-1, values.shape[-1]))
