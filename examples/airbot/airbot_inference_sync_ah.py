@@ -161,7 +161,7 @@ def inference_once(policy: Policy, prompt: str) -> np.ndarray:
     auto_config.state_dim = action_chunk.shape[1]
     return action_chunk
 
-import pdb
+
 def model_inference(config: InferConfig, operator: System):
         
     
@@ -235,9 +235,7 @@ def model_inference(config: InferConfig, operator: System):
 
 def main():
     robot = RobotAH(config.robot_config)
-    #pdb.set_trace()
     model_inference(config, robot)
-    #print(config.robot_config)
 
 
 

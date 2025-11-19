@@ -5,6 +5,13 @@
 
 与传统的机器人策略不同，π₀ 使用流匹配来生成平滑的、实时的动作轨迹（50Hz），使其在现实世界中具有高度的效率、精度和适应性。流匹配算法最初用于连续正态流（CNF）与扩散模型中的高质量采样，在 π₀ 中，去噪过程也是从随机噪声开始，逐步生成一系列合理的电机动作。
 
+-新增π₀.5
+-新增airbot_hardware适配推理
+-新增lerobot dataset v3.0格式支持 
+
+## 数据采集
+使用lerobot-play进行采集，支持lerobot dataset v3.0格式。
+
 ## 显卡要求
 
 要运行本仓库中的模型，你需要配备至少满足以下规格的 NVIDIA GPU。这些估计假设使用单个 GPU，但你也可以通过模型并行的方式，利用多个 GPU 来降低单个 GPU 的内存需求，具体可在训练配置中设置 `FSDP_DEVICES`。请注意，当前的训练脚本尚未支持多节点训练。
@@ -48,6 +55,15 @@ uv pip install /path/to/your/airbot_py-5.1.4-py3-none-any.whl
 sudo apt-get install -y libturbojpeg gcc python3-dev v4l-utils
 uv pip install -e /path/to/your/data-collection/package"[all]" -i https://pypi.mirrors.ustc.edu.cn/simple
 ```
+
+安装hardware推理依赖：
+```bash
+uv pip install airbot_hardware_py-5.2.2.dev27+gaf2b53c-cp312-cp312-manylinux_2_39_aarch64.whl -i https://pypi.mirrors.ustc.edu.cn/simple
+```
+
+安装ffmpeg:
+ffmpeg安装参考lerobot官方文档（https://github.com/huggingface/lerobot/tree/b464d9f8bc18be4288c98b1e1aff907b1f58c92b）的环境配置部分， 提到如何从源码编译安装libsvtav1支持的ffmpeg。
+
 
 ## 微调
 
@@ -103,7 +119,6 @@ CUDA_VISIBLE_DEVICES=0 uv run examples/airbot/compute_norm_stats.py --config-pat
 
 生成的统计信息会保存在`assets`目录中。
 
-## PyTorch Support
 
 ### 模型训练
 
@@ -162,3 +177,24 @@ uv run examples/airbot/airbot_inference_sync.py policy-config:local-policy-confi
 等待推理脚本启动，启动完成后终端提示`Press 'Enter' to continue or 'q' and 'Enter' to quit...`，然后按回车开始推理。
 
 推理结束后，可按`q`然后按回车键退出。
+
+## 基于hardware推理(无需额外启动服务)
+运行推理脚本：
+- 单臂任务：
+```bash
+uv run examples/airbot/airbot_inference_sync_ah.py policy-config:local-policy-config \
+    --policy-config.config-path data/1-1-example \
+    --policy-config.checkpoint-dir checkpoints/1-1-example/9000 \
+    --robot-config.robot_groups "" \
+    --robot-config.robot_ports 50051 \
+    --robot-config.camera-index 2 4
+```
+
+- 双臂任务：
+
+```bash
+uv run examples/airbot/airbot_inference_sync_ah.py policy-config:local-policy-config \
+    --policy-config.config-path data/ptk_example \
+    --policy-config.checkpoint-dir checkpoints/ptk_example/9000 \
+    --robot-config.camera-index 2 4 6
+```

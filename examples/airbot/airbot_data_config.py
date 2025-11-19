@@ -18,8 +18,7 @@ import openpi.training.weight_loaders as weight_loaders
 import openpi.transforms as _transforms
 
 import openpi.models.pi0_config as pi0_config
-import pdb
-
+import openpi.training.optimizer as _optimizer
 
 @dataclasses.dataclass(frozen=True)
 class AirbotTaskConfig:
@@ -72,11 +71,15 @@ class LeRobotAirbotDataConfig(DataConfigFactory):
         config = self.task_config
 
         repack_transform_dict = {}
-        for camera in config.camera_topics:
-            repack_transform_dict[f"observation/{camera}"] = f"{camera}"
+        # for camera in config.camera_topics:
+        #     repack_transform_dict[f"observation/{camera}"] = f"{camera}"
 
-        repack_transform_dict["observation/state"] = "state"
-        repack_transform_dict["actions"] = "actions"
+        for key, value in config.camera_topics.items():
+            repack_transform_dict[f"observation/{key}"] = f"{value}"
+
+
+        repack_transform_dict["observation/state"] = "observation.state"
+        repack_transform_dict["actions"] = "action"
         #cytham:add default_prompts if juedgement
         if self.default_prompt is None:
             repack_transform_dict["prompt"] = "prompt"
@@ -167,8 +170,6 @@ def get_task_config(config_path: str) -> AirbotTaskConfig:
 
 def get_config(task_config) -> TrainConfig:
     model: _model.BaseModelConfig
-    
-
     if task_config.base_model == "pi0":
         checkpoint_path = "gs://openpi-assets/checkpoints/pi0_base/params"
         if task_config.using_lora:
@@ -186,8 +187,6 @@ def get_config(task_config) -> TrainConfig:
             model =  pi0_config.Pi0Config(pi05=True)
     else:
         raise ValueError(f"Unknown BASE_MODEL: {task_config.base_model}. Please use 'pi0','pi0-FAST' or 'pi05'.")
-
-
 
     return TrainConfig(
         name=f"{task_config.robot_type}_{task_config.task_name}",
@@ -212,6 +211,24 @@ def get_config(task_config) -> TrainConfig:
         # Below you can define other hyperparameters like the learning rate, number of training steps, etc.
         # Check the base TrainConfig class for a full list of available hyperparameters.
         batch_size=task_config.batch_size,
+        lr_schedule=_optimizer.CosineDecaySchedule(
+            warmup_steps=10_000,
+            peak_lr=5e-5,
+            decay_steps=1_000_000,
+            decay_lr=5e-5,
+        ),
+        # lr_schedule=_optimizer.CosineDecaySchedule(
+        #     warmup_steps=10000,
+        #     peak_lr=2e-5,
+        #     decay_steps=80000,
+        #     decay_lr=2e-6,
+        # ),
+        # lr_schedule=_optimizer.CosineDecaySchedule(
+        #     warmup_steps=1000,
+        #     peak_lr=5e-5,
+        #     decay_steps=40000,
+        #     decay_lr=5e-6,
+        # ),
         num_workers=task_config.num_workers,
         num_train_steps=task_config.num_train_steps,
         log_interval=task_config.log_interval,
@@ -220,7 +237,7 @@ def get_config(task_config) -> TrainConfig:
         resume=task_config.resume,
         # wandb_enabled=task_config.log_method == "wandb",
         fsdp_devices=task_config.fsdp_devices,
-        freeze_filter=pi0_config.Pi0Config(pi05=True,
+        freeze_filter=pi0_config.Pi0Config(pi05=True if task_config.base_model=="pi05" else False,
             paligemma_variant="gemma_2b_lora", action_expert_variant="gemma_300m_lora"
         ).get_freeze_filter()
         if task_config.using_lora

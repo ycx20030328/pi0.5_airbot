@@ -12,6 +12,8 @@ from openpi.models import tokenizer as _tokenizer
 from openpi.shared import array_typing as at
 from openpi.shared import normalize as _normalize
 
+import torch
+
 DataDict: TypeAlias = at.PyTree
 NormStats: TypeAlias = _normalize.NormStats
 
@@ -317,8 +319,14 @@ class PromptFromLeRobotTask(DataTransformFn):
         if "task_index" not in data:
             raise ValueError('Cannot extract prompt without "task_index"')
 
-        task_index = int(data["task_index"])
-        if (prompt := self.tasks.get(task_index)) is None:
+        #cytham: adapt to new lerobot format
+        task_index = data["task_index"]
+        if isinstance(task_index, torch.Tensor):
+            task_index = task_index.item()
+
+        task_index = int(task_index)
+
+        if (prompt := self.tasks.loc[self.tasks['task_index'] == task_index].index[0]) is None:
             raise ValueError(f"{task_index=} not found in task mapping: {self.tasks}")
 
         return {**data, "prompt": prompt}
