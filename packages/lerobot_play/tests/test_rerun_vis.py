@@ -1,0 +1,248 @@
+"""
+Copyright: qiuzhi.tech
+Author: hanyang
+Date: 2025-09-09
+LastEditTime: 2025-09-09 18:15:02
+Description: LeRobot dataset visualization using Rerun - based on official lerobot visualize_dataset.py
+"""
+
+import argparse
+import gc
+import logging
+from collections.abc import Iterator
+from pathlib import Path
+
+import numpy as np
+import rerun as rr
+import torch
+import torch.utils.data
+import tqdm
+
+from lerobot.datasets.lerobot_dataset import LeRobotDataset, LeRobotDatasetMetadata
+from lerobot.scripts.visualize_dataset import EpisodeSampler, to_hwc_uint8_numpy
+
+
+def log_robot_state_grouped(batch, batch_idx, dataset):
+    """Log robot states with left/right arm grouping"""
+    # Motor names for ALOHA mobile cabinet
+    motor_names = [
+        "left_joint1",
+        "left_joint2",
+        "left_joint3",
+        "left_joint4",
+        "left_joint5",
+        "left_joint6",
+        "left_eef",
+        "right_joint1",
+        "right_joint2",
+        "right_joint3",
+        "right_joint4",
+        "right_joint5",
+        "right_joint6",
+        "right_eef",
+    ]
+
+    # Log joint positions (observation.state)
+    if "observation.state" in batch:
+        joint_positions = batch["observation.state"][batch_idx]
+
+        # Left arm joints (indices 0-6)
+        left_arm_names = motor_names[:7]
+        left_arm_positions = joint_positions[:7]
+        for name, val in zip(left_arm_names, left_arm_positions):
+            rr.log(f"state/left_arm/{name}", rr.Scalar(val.item()))
+
+        # Right arm joints (indices 7-13)
+        right_arm_names = motor_names[7:]
+        right_arm_positions = joint_positions[7:]
+        for name, val in zip(right_arm_names, right_arm_positions):
+            rr.log(f"state/right_arm/{name}", rr.Scalar(val.item()))
+
+    # Log actions with the same grouping
+    if "action" in batch:
+        actions = batch["action"][batch_idx]
+
+        # Left arm actions (indices 0-6)
+        left_arm_actions = actions[:7]
+        for name, val in zip(left_arm_names, left_arm_actions):
+            rr.log(f"action/left_arm/{name}", rr.Scalar(val.item()))
+
+        # Right arm actions (indices 7-13)
+        right_arm_actions = actions[7:]
+        for name, val in zip(right_arm_names, right_arm_actions):
+            rr.log(f"action/right_arm/{name}", rr.Scalar(val.item()))
+
+
+def visualize_dataset_local(
+    repo_id: str,
+    root: str,
+    episode_index: int = 0,
+    max_episodes: int = 5,
+    batch_size: int = 32,
+    num_workers: int = 0,
+) -> None:
+    """Visualize dataset stored locally"""
+
+    # Check available episodes
+    meta = LeRobotDatasetMetadata(repo_id, root=root)
+    available = []
+    root_path = Path(root)
+
+    print("Checking available episodes...")
+    for ep_idx in range(meta.total_episodes):
+        parquet_ok = (root_path / meta.get_data_file_path(ep_idx)).is_file()
+        videos_ok = all(
+            (root_path / meta.get_video_file_path(ep_idx, k)).is_file()
+            for k in meta.video_keys
+        )
+        if parquet_ok and videos_ok:
+            available.append(ep_idx)
+
+    if not available:
+        print("No complete episodes found!")
+        return
+
+    print(f"Found {len(available)} complete episodes: {available}")
+
+    if episode_index not in available:
+        print(f"Episode {episode_index} not available. Using episode {available[0]}")
+        episode_index = available[0]
+
+    # Load dataset with limited episodes for faster loading
+    episodes_to_use = (
+        available[:max_episodes] if len(available) > max_episodes else available
+    )
+
+    print(f"Loading dataset with episodes: {episodes_to_use}")
+    dataset = LeRobotDataset(
+        repo_id=repo_id,
+        root=root,
+        episodes=episodes_to_use,
+        download_videos=False,
+        video_backend="pyav",
+    )
+
+    print("Dataset loaded successfully!")
+    print("Dataset features:")
+    for key, feature in dataset.features.items():
+        print(f"  {key}: {feature}")
+
+    # Setup dataloader
+    print("Setting up dataloader...")
+    episode_sampler = EpisodeSampler(dataset, episode_index)
+    dataloader = torch.utils.data.DataLoader(
+        dataset,
+        num_workers=num_workers,
+        batch_size=batch_size,
+        sampler=episode_sampler,
+    )
+
+    # Initialize Rerun
+    print("Starting Rerun visualization...")
+    rr.init(f"{repo_id.replace('/', '_')}_episode_{episode_index}", spawn=True)
+
+    # Manually call python garbage collector after `rr.init`
+    gc.collect()
+
+    print("Logging data to Rerun...")
+
+    # Iterate through the episode
+    for batch in tqdm.tqdm(
+        dataloader, total=len(dataloader), desc="Visualizing frames"
+    ):
+        # Process each sample in the batch
+        for i in range(len(batch["index"])):
+            # Set timeline
+            rr.set_time_sequence("frame_index", batch["frame_index"][i].item())
+            rr.set_time_seconds("timestamp", batch["timestamp"][i].item())
+
+            # Log camera images
+            for key in dataset.meta.camera_keys:
+                rr.log(key, rr.Image(to_hwc_uint8_numpy(batch[key][i])))
+
+            # Log robot states with grouping
+            log_robot_state_grouped(batch, i, dataset)
+
+            # Log additional data if available
+            if "next.done" in batch:
+                rr.log("next.done", rr.Scalar(batch["next.done"][i].item()))
+
+            if "next.reward" in batch:
+                rr.log("next.reward", rr.Scalar(batch["next.reward"][i].item()))
+
+            if "next.success" in batch:
+                rr.log("next.success", rr.Scalar(batch["next.success"][i].item()))
+
+    print("Visualization complete! Rerun viewer should be open.")
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Visualize LeRobot dataset stored locally with left/right arm grouping"
+    )
+
+    parser.add_argument(
+        "--repo-id",
+        type=str,
+        default="test_03",
+        help="Repository ID of the dataset (e.g., 'aloha_mobile_cabinet')",
+    )
+
+    parser.add_argument(
+        "--root",
+        type=str,
+        default="/home/discover/.cache/huggingface/lerobot/test_03",
+        help="Root directory where the dataset is stored locally",
+    )
+
+    parser.add_argument(
+        "--episode-index",
+        type=int,
+        default=0,
+        help="Episode index to visualize (default: 0)",
+    )
+
+    parser.add_argument(
+        "--max-episodes",
+        type=int,
+        default=1,
+        help="Maximum number of episodes to load for faster initialization (default: 5)",
+    )
+
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=32,
+        help="Batch size for DataLoader (default: 32)",
+    )
+
+    parser.add_argument(
+        "--num-workers",
+        type=int,
+        default=0,
+        help="Number of DataLoader workers (default: 0)",
+    )
+
+    args = parser.parse_args()
+
+    # Set default root if not provided
+    if args.root is None:
+        args.root = f"/home/air/.cache/huggingface/lerobot/lerobot/{args.repo_id}"
+
+    print(f"Visualizing dataset:")
+    print(f"  Repository ID: {args.repo_id}")
+    print(f"  Root directory: {args.root}")
+    print(f"  Episode index: {args.episode_index}")
+
+    visualize_dataset_local(
+        repo_id=args.repo_id,
+        root=args.root,
+        episode_index=args.episode_index,
+        max_episodes=args.max_episodes,
+        batch_size=args.batch_size,
+        num_workers=args.num_workers,
+    )
+
+
+if __name__ == "__main__":
+    main()

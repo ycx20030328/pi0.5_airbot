@@ -1,0 +1,6 @@
+lerobot==0.3.3
+numpy
+pygame
+pyrealsense2
+pyyaml
+scipy>=1.11

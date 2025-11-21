@@ -1,0 +1,39 @@
+robot:
+  type: airbot_play_follower
+  port: can0
+  id: airbot_play
+  cameras:
+    hand_camera:
+      type: realsense
+      serial_number_or_name: "336222071023"
+      width: 640
+      height: 480
+      fps: 30
+      color_mode: RGB
+      use_depth: false
+      rotation: NO_ROTATION
+    env_cam_A:
+      type: opencv
+      index_or_path: "/dev/video8"
+      width: 640
+      height: 480
+      fps: 25
+      rotation: NO_ROTATION
+teleop:
+  type: airbot_replay
+  port: can1
+  id: airbot_replay
+run:
+  fps: 30
+  display_data: false
+  num_episodes: 25
+  episode_time_sec: 60
+  reset_time_sec: 10
+  single_task: "Grab the black cube"
+dataset:
+  repo_id: test_04
+  video: true
+  num_image_writer_processes: 0
+  num_image_writer_threads_per_camera: 4
+  video_encoding_batch_size: 1
+  push_to_hub: false

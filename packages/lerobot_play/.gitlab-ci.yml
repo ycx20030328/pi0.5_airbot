@@ -1,0 +1,80 @@
+default:
+  image: registry.qiuzhi.tech/mirror/library/python:3.12
+  tags:
+    - linux/amd64
+
+variables:
+  DOCKER_HOST: tcp://dockerhost:2375
+  DOCKER_TLS_CERTDIR: ""
+  DOCKER_BUILDKIT: '1'
+  HTTP_PROXY: ${PROXY_URL}
+  HTTPS_PROXY: ${PROXY_URL}
+  ALL_PROXY: ${PROXY_URL}
+  http_proxy: ${PROXY_URL}
+  https_proxy: ${PROXY_URL}
+  all_proxy: ${PROXY_URL}
+  NO_PROXY: "localhost,git.qiuzhi.tech,registry.qiuzhi.tech"
+  no_proxy: "localhost,git.qiuzhi.tech,registry.qiuzhi.tech"
+  GIT_DEPTH: 0
+  GIT_SUBMODULE_STRATEGY: recursive
+  GIT_SUBMODULE_DEPTH: 1
+
+stages:
+  - test
+  - build
+
+style-test:
+  stage: test
+  tags:
+    - linux/amd64
+  image: registry.qiuzhi.tech/library/pre-commit:1.0
+  variables:
+    PIP_INDEX_URL: "https://${MIRROR_HOST}/pypi/simple"
+    PRE_COMMIT_HOME: "${CI_PROJECT_DIR}/.cache/pre-commit"
+  cache:
+    key: pre-commit
+    paths:
+      - .cache/pre-commit
+  before_script:
+    - pre-commit install
+  script:
+    - pre-commit run --all-files
+
+# linting:
+#   stage: test
+#   before_script:
+#     - pip install -i https://${MIRROR_HOST}/pypi/simple pylint-gitlab python-can pin xacrodoc
+#   script:
+#     - pylint --fail-under=8 --load-plugins=pylint_gitlab --output-format=text,gitlab-codeclimate:codeclimate.json "**/*.py"
+#   artifacts:
+#     paths:
+#       - codeclimate.json
+#     reports:
+#       codequality: codeclimate.json
+#     when: always
+
+# test:
+#   stage: test
+#   script:
+#     - pip install .[test]
+#     - pytest tests/
+
+build_wheel-x86_64:
+  stage: build
+  needs:
+    # - job: test
+      # artifacts: false
+    # - job: linting  # pylint is not used
+      # artifacts: false
+    - job: style-test
+      artifacts: false
+  tags:
+    - linux/amd64
+  before_script:
+    - pip install -i https://${MIRROR_HOST}/pypi/simple build
+  script:
+    - pip install build
+    - python -m build
+  artifacts:
+    paths:
+      - dist/
